@@ -1180,6 +1180,7 @@ export class MongoCollectionImpl<
       this.#contract.storage.storageHash,
       model,
       this.#contract.storage,
+      this.#contract,
     );
   }
 
@@ -1220,12 +1221,13 @@ export class MongoCollectionImpl<
     return variant === undefined
       ? model
       : {
-          ...model,
           fields: { ...model.fields, ...variant.fields },
+          relations: model.relations,
           storage: {
             ...model.storage,
             fields: { ...model.storage.fields, ...variant.storage.fields },
           },
+          ...ifDefined('owner', model.owner),
         };
   }
 
@@ -1300,7 +1302,13 @@ export class MongoCollectionImpl<
   #documentShape(): MongoFieldShape {
     const shape = this.#modelResultShape();
     return shape.kind === 'document'
-      ? { kind: 'document', nullable: false, fields: shape.fields, row: true }
+      ? {
+          kind: 'document',
+          nullable: false,
+          fields: shape.fields,
+          ...ifDefined('variants', shape.variants),
+          row: true,
+        }
       : { kind: 'unknown' };
   }
 
@@ -1314,6 +1322,7 @@ export class MongoCollectionImpl<
     return contractModelToMongoResultShape(model, {
       ...ifDefined('selection', kept === undefined ? undefined : [...kept]),
       storage: this.#contract.storage,
+      contract: this.#contract,
     });
   }
 
