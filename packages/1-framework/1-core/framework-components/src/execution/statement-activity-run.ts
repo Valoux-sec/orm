@@ -99,11 +99,11 @@ export class StatementActivityRunImpl<
     return this.#record.started();
   }
 
-  end(outcome: StatementEnded['outcome']): Promise<void> {
+  end(outcome: StatementEnded['outcome'], error?: unknown): Promise<void> {
     if (outcome === 'failed') this.#slot?.statementFailed();
     return endActivity(
       this.#record,
-      this.#endedResult(outcome),
+      this.#endedResult(outcome, error),
       { outcome: outcome === 'succeeded' ? 'committed' : 'unknown' },
       this.#slot,
       this.#record.finalize,
@@ -204,9 +204,15 @@ export class StatementActivityRunImpl<
     return this.#stats;
   }
 
-  #endedResult(outcome: StatementEnded['outcome']): StatementEnded {
+  #endedResult(outcome: StatementEnded['outcome'], error?: unknown): StatementEnded {
     const latencyMs = this.#runStartedAt === undefined ? 0 : Date.now() - this.#runStartedAt;
-    const base = { kind: 'statement', outcome, latencyMs, source: this.#source } as const;
+    const base = {
+      kind: 'statement',
+      outcome,
+      latencyMs,
+      source: this.#source,
+      ...(outcome === 'failed' && error !== undefined ? { error } : {}),
+    } as const;
     if (this.activity.returns === 'rows') {
       return { ...base, returns: 'rows', rowCount: this.#rowCount };
     }

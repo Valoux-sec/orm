@@ -52,12 +52,16 @@ export async function executeStatement<
   const statement = new StatementActivityRunImpl(options, 'stats');
   statement.attach();
   let outcome: StatementEnded['outcome'] = 'failed';
+  let failure: unknown;
   try {
     await statement.start();
     const stats = await body(statement);
     outcome = 'succeeded';
     return stats;
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await statement.end(outcome);
+    await statement.end(outcome, failure);
   }
 }

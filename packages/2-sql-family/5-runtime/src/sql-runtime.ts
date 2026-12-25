@@ -1680,8 +1680,15 @@ export abstract class SqlRuntimeBase<TContract extends Contract<SqlStorage> = Co
     } catch (error) {
       endTransactionWork();
       this.#startingTransactions.delete(connection);
-      await activity.end({ by: 'rollback', outcome: 'failed', commitAttempted: false });
-      throw end.reached && !isStructuredError(error) ? releasedInTransactionError(error) : error;
+      const failure =
+        end.reached && !isStructuredError(error) ? releasedInTransactionError(error) : error;
+      await activity.end({
+        by: 'rollback',
+        outcome: 'failed',
+        commitAttempted: false,
+        error: failure,
+      });
+      throw failure;
     }
     const transaction = new OuterTransaction(
       this.#transactionRuntime,

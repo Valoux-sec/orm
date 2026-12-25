@@ -264,7 +264,12 @@ abstract class TransactionBase
       });
     } catch (error) {
       this.stack.pop();
-      await activity.end({ by: 'rollback', outcome: 'failed', commitAttempted: false });
+      await activity.end({
+        by: 'rollback',
+        outcome: 'failed',
+        commitAttempted: false,
+        error,
+      });
       throw error;
     }
     return new Savepoint(
@@ -351,7 +356,7 @@ export class OuterTransaction extends TransactionBase {
       await this.runtime.trackInFlight(() => this.driverTx.commit());
     } catch (error) {
       this.endTransactionWork();
-      await this.activity.end({ by: 'commit', outcome: 'failed' });
+      await this.activity.end({ by: 'commit', outcome: 'failed', error });
       throw error;
     }
     this.entry.state = 'committed';
@@ -383,6 +388,7 @@ export class OuterTransaction extends TransactionBase {
         by: 'rollback',
         outcome: 'failed',
         commitAttempted: this.commitAttempted,
+        error,
       });
       throw error;
     }
@@ -402,12 +408,14 @@ export class OuterTransaction extends TransactionBase {
     this.stopDeadline();
     this.stopAcceptingChildren();
     this.endTransactionWork();
+    const error = transactionClosedError();
     await this.activity.end({
       by: 'rollback',
       outcome: 'failed',
       commitAttempted: this.commitAttempted,
+      error,
     });
-    throw transactionClosedError();
+    throw error;
   }
 
   private async releaseConnection(): Promise<void> {
@@ -518,8 +526,9 @@ class Savepoint extends TransactionBase {
     }
     const commitAttempted = this.entry.state === 'commit-failed';
     if (this.hasSettled) {
-      await this.activity.end({ by: 'rollback', outcome: 'failed', commitAttempted });
-      throw transactionClosedError();
+      const error = transactionClosedError();
+      await this.activity.end({ by: 'rollback', outcome: 'failed', commitAttempted, error });
+      throw error;
     }
     if (this.stack.top !== this.entry) throw transactionSuspendedError(this.stack);
     this.ending = true;
@@ -527,7 +536,7 @@ class Savepoint extends TransactionBase {
       await this.runtime.trackInFlight(() => this.driverTx.rollback());
     } catch (error) {
       this.stack.invalidate();
-      await this.activity.end({ by: 'rollback', outcome: 'failed', commitAttempted });
+      await this.activity.end({ by: 'rollback', outcome: 'failed', commitAttempted, error });
       throw error;
     }
     this.stack.pop();

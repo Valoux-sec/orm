@@ -187,13 +187,14 @@ export class StatementRows<
 
   /** Ends the activity because of `error` and rejects with it, also when closing the rows fails. */
   async #endAfter(error: unknown, outcome: 'failed' | 'stopped'): Promise<never> {
-    await this.#end(outcome).catch(() => undefined);
+    await this.#end(outcome, undefined, error).catch(() => undefined);
     throw error;
   }
 
   async #end(
     outcome: StatementEnded['outcome'],
     thrown?: { readonly error: unknown },
+    cause?: unknown,
   ): Promise<void> {
     const steps = this.#steps;
     const run = this.#run;
@@ -217,8 +218,15 @@ export class StatementRows<
     } catch (error) {
       failure ??= thrown ?? { error };
     }
+    const endedOutcome = failure === undefined ? outcome : 'failed';
+    const endedError =
+      endedOutcome === 'failed'
+        ? outcome === 'failed' && cause !== undefined
+          ? cause
+          : (failure?.error ?? thrown?.error)
+        : undefined;
     try {
-      await run?.end(failure === undefined ? outcome : 'failed');
+      await run?.end(endedOutcome, endedError);
     } catch (error) {
       failure ??= thrown ?? { error };
     }
