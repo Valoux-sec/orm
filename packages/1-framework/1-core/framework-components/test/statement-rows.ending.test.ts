@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { AsyncIterableResult, mapRows } from '../src/execution/async-iterable-result';
-import type { ActivityContext, ParamRefMutator } from '../src/execution/runtime-middleware';
+import type {
+  ActivityContext,
+  ActivityEndedResult,
+  ParamRefMutator,
+} from '../src/execution/runtime-middleware';
 import { StatementRows } from '../src/execution/statement-rows';
 import { collect, contextFields, exec, type MockExec } from './statement-fixtures';
 
@@ -14,6 +18,7 @@ interface Failures {
 /** Two rows, whose parts fail as told, and what happened to them. */
 function failing(failures: Failures) {
   const trace: string[] = [];
+  const results: ActivityEndedResult[] = [];
   let read = 0;
   const rows = new StatementRows<MockExec, ParamRefMutator, ActivityContext, unknown>({
     begin: () => ({
@@ -22,6 +27,7 @@ function failing(failures: Failures) {
           name: 'trace',
           async activityEnded(_activity, result) {
             trace.push(`activity ${result.outcome}`);
+            results.push(result);
           },
         },
       ],
@@ -56,7 +62,7 @@ function failing(failures: Failures) {
       if (failures.closed) throw failures.closed;
     },
   });
-  return { rows, trace };
+  return { rows, trace, results };
 }
 
 const ended = new Error('ended failed');
@@ -124,5 +130,78 @@ describe('an error that the caller throws into the rows', () => {
     await expect(iterator.throw?.(thrown)).rejects.toBe(thrown);
 
     expect(trace).toEqual(['ended failed', 'activity failed', 'closed']);
+  });
+});
+
+describe('the error in the ended result of a statement', () => {
+  it('is the error that stopped the reading', async () => {
+    const { rows, results } = failing({ reading });
+
+    await expect(collect(rows)).rejects.toBe(reading);
+
+    expect(results).toMatchObject([{ outcome: 'failed', error: reading }]);
+  });
+
+  it('is the error of closing when the caller stopped', async () => {
+    const { rows, results } = failing({ closing });
+    await rows.next();
+
+    await expect(rows.return()).rejects.toBe(closing);
+
+    expect(results).toMatchObject([{ outcome: 'failed', error: closing }]);
+  });
+
+  it('is the error of ended when the body fails while ending', async () => {
+    const { rows, results } = failing({ ended });
+
+    await expect(collect(rows)).rejects.toBe(ended);
+
+    expect(results).toMatchObject([{ outcome: 'failed', error: ended }]);
+  });
+
+  it('is the first error when the caller throws into the rows and ending them fails too', async () => {
+    const thrown = new Error('caller failed');
+    const { rows, results } = failing({ closing, ended, closed });
+    await rows.next();
+
+    await expect(rows.throw(thrown)).rejects.toBe(thrown);
+
+    expect(results).toMatchObject([{ outcome: 'failed', error: thrown }]);
+  });
+
+  it('is absent when the caller throws into the rows and closing them succeeds', async () => {
+    const thrown = new Error('caller failed');
+    const { rows, results } = failing({});
+    await rows.next();
+
+    await expect(rows.throw(thrown)).rejects.toBe(thrown);
+
+    expect(results).toStrictEqual([
+      {
+        kind: 'statement',
+        outcome: 'stopped',
+        latencyMs: expect.any(Number),
+        source: 'driver',
+        returns: 'rows',
+        rowCount: 1,
+      },
+    ]);
+  });
+
+  it('is absent when only closed throws, after the activity succeeded', async () => {
+    const { rows, results } = failing({ closed });
+
+    await expect(collect(rows)).rejects.toBe(closed);
+
+    expect(results).toStrictEqual([
+      {
+        kind: 'statement',
+        outcome: 'succeeded',
+        latencyMs: expect.any(Number),
+        source: 'driver',
+        returns: 'rows',
+        rowCount: 2,
+      },
+    ]);
   });
 });
